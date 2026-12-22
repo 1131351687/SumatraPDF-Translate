@@ -1,7 +1,7 @@
 param([switch]$Undo)
 $ErrorActionPreference = 'Stop'
 $folder = Join-Path $env:LOCALAPPDATA 'Programs\SumatraTranslate'
-$exe = Join-Path $folder 'SumatraPDF-Reader.exe'
+$exe = Join-Path $folder 'SumatraPDF-Dictionary.exe'
 $shell = New-Object -ComObject WScript.Shell
 $links = foreach ($kind in 'DesktopDirectory','Programs') {
     Join-Path ([Environment]::GetFolderPath($kind)) 'SumatraPDF 译读.lnk'
@@ -14,7 +14,7 @@ if ($Undo) {
     }
 } else {
     foreach ($link in $links) {
-        if ((Test-Path $link) -and $shell.CreateShortcut($link).TargetPath -notin @($exe,(Join-Path $folder 'SumatraPDF.exe'),(Join-Path $folder 'SumatraPDF-Translate.exe'))) { throw $link }
+        if ((Test-Path $link) -and $shell.CreateShortcut($link).TargetPath -notin @($exe,(Join-Path $folder 'SumatraPDF.exe'),(Join-Path $folder 'SumatraPDF-Translate.exe'),(Join-Path $folder 'SumatraPDF-Reader.exe'))) { throw $link }
     }
     New-Item -ItemType Directory -Path $folder -Force | Out-Null
     Copy-Item -LiteralPath "$PSScriptRoot\Reader\SumatraPDF.exe" -Destination $exe

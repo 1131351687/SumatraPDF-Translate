@@ -7,7 +7,7 @@ import win32api
 root=Path(__file__).resolve().parent
 test=root/"build"/"reader-test"
 fresh="--fresh" in sys.argv
-live="--google" in sys.argv
+live="--dictionary" in sys.argv
 if live: fresh=True
 if fresh:
     test=Path(tempfile.mkdtemp(dir=root/"build"))
@@ -36,7 +36,7 @@ try:
         g.SendMessage(w.handle,273,42804,0)
     s=desk.window(process=ps.pid,title_re=".*翻译设置",visible_only=False)
     s.wait("visible",timeout=4)
-    assert "Google" in s.child_window(control_id=30).window_text()
+    assert "词典" in s.child_window(control_id=30).window_text()
     assert "DeepSeek" in s.child_window(control_id=37).window_text()
     assert not g.SendMessage(s.child_window(control_id=39).handle,0xf0,0,0)
     assert g.IsWindowVisible(s.child_window(control_id=32).handle)
@@ -44,10 +44,10 @@ try:
         g.SendMessage(s.handle,273,30,0)
         dialog=desk.window(process=ps.pid,title="测试翻译")
         dialog.wait("visible",timeout=22)
-        print([k.window_text() for k in dialog.children()])
+        result="\n".join(k.window_text() for k in dialog.children())
+        print(result)
         dialog.close()
-        s.close()
-        raise SystemExit
+        assert "大量" in result and "adjective" in result
     s.child_window(control_id=34).check()
     g.SendMessage(s.handle,273,35,0)
     s.wait_not("visible",timeout=2)
@@ -71,6 +71,14 @@ try:
         print(labels,pop.rectangle(),flush=True)
         assert text in labels[1]
     verify("熵")
+    before=pop.children()[0].window_text()
+    g.SendMessage(pop.handle,273,24,0)
+    verify("gas mixing" if live else "熵增加")
+    assert pop.children()[0].window_text()==before
+    if live:
+        pop.capture_as_image().save(root/"build/dictionary.png")
+        raise SystemExit
+    g.SendMessage(pop.handle,273,24,0)
     pop.children()[2].click_input()
     time.sleep(.3)
     g.SendMessage(w.handle,273,42803,0)
@@ -80,6 +88,9 @@ try:
     assert "不会" in book.children()[0].texts()
     book.close()
     w.set_focus()
+    c.double_click_input(coords=(418,104))
+    verify("Capacity to do work")
+    assert "Open Dictionary" in pop.children()[0].window_text()
     g.SendMessage(c.handle,0x201,1,132+(165<<16))
     g.SendMessage(c.handle,0x200,1,473+(165<<16))
     g.SendMessage(c.handle,0x202,0,473+(165<<16))

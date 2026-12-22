@@ -6,6 +6,10 @@ Windows x64 的 SumatraPDF 3.6.1 非官方源码扩展。直接编入阅读器�
 
 联网默认关闭。启用后会将选中的文字及可选的悬停行发送给对应服务。DeepSeek 密钥仅存入 Windows 凭据管理器。程序目录下的 `data/words.db` 包含个人生词，不提交到 Git。
 
+## 词典
+
+单词优先查询 [UApiPro](https://uapis.cn/en/docs/api-reference/get-dictionary-lookup)，缺词或失败时查询 [Open Dictionary](https://opendictionary.dev/) 英文释义。根据词条显示英美音标、词性、例句、词形、常用搭配。Open Dictionary 词条来源及许可见展开详情。两家都查不到时，可单独授权 DeepSeek 兜底，默认关闭。设置中的“测试词典”会分别向两家发送 `substantial`。
+
 ## 构建
 
 仓库仅保留上游中改动的文件和新增代码。先下载 [SumatraPDF 3.6.1rel](https://github.com/sumatrapdfreader/sumatrapdf/archive/refs/tags/3.6.1rel.zip) 至 `build/sumatra.zip`，在仓库根目录执行以下命令补齐其余源码，**不要覆盖已修改的文件**：

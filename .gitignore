@@ -5,6 +5,7 @@
 !/main.cpp
 !/embedded.cpp
 !/native_build.py
+!/package_reader.py
 !/reader-entry.ps1
 !/test_native.py
 !/toolchain.ps1

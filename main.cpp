@@ -27,10 +27,11 @@ HFONT font;
 sqlite3 *db;
 NOTIFYICONDATA tray{};
 bool paused=false,hover=false,online=false,seen=false,busy=false,pending=false;
-S word,original;
+S word;
 DWORD testReader=0;
-const S google=L"https://translate.googleapis.com/translate_a/single";
-atomic<ULONGLONG> googleRetry{0};
+const S uapi=L"https://uapis.cn/api/v1/dictionary/lookup";
+const S openDict=L"https://api.opendictionary.dev/api/v2/entries/en/";
+atomic<ULONGLONG> uapiRetry{0},openRetry{0};
 bool allowFallback=false;
 const S deepseek=L"https://api.deepseek.com/chat/completions";
 const S model=L"deepseek-flash";
@@ -38,7 +39,10 @@ S target(S url){return L"SumatraTranslate/"+url;}
 atomic<unsigned> epoch{0};
 struct Job {HWND canvas;POINT a,b;S mode;unsigned id;S source;};
 Job job{};
-struct Result {Job task;S text,zh,key,error;int bottom=0;};
+struct Details {S ipa,extra,source;};
+struct Result {Job task;S text,zh,key,error;int bottom=0;Details details;};
+Result active{};
+bool expanded=false;
 S wide(string s){
     S r(MultiByteToWideChar(CP_UTF8,0,s.data(),s.size(),0,0),0);
     MultiByteToWideChar(CP_UTF8,0,s.data(),s.size(),r.data(),r.size());return r;
@@ -110,13 +114,55 @@ S secret(S url){
     }
     return k;
 }
-S decode(S url,const J& j){
-    if(url==google){
-        S text;
-        for(const auto& part:j.at(0)){
-            if(part.is_array()&&!part.empty()&&part[0].is_string())text+=wide(part[0].get<string>());
+S field(const J& obj,const char* name){
+    auto it=obj.find(name);
+    return it!=obj.end()&&it->is_string()?wide(it->get<string>()):S();
+}
+void line(S& text,const S& part){
+    if(!part.empty()){if(!text.empty())text+=L"\r\n";text+=part;}
+}
+S decode(const S& url,const J& j,Details& d){
+    if(url==uapi){
+        if(!j.value("found",false))return {};
+        const auto& e=j.at("entry");
+        d.source=L"UApiPro";
+        if(e.contains("phonetics")){
+            const auto& p=e["phonetics"];
+            for(auto accent:{"uk","us"})if(p.contains(accent)){
+                S ipa=field(p[accent],"text");
+                if(!ipa.empty())d.ipa+=(accent[1]=='k'?L"英 /":L"  美 /")+ipa+L"/";
+            }
         }
-        return text;
+        S zh;
+        for(const auto& def:e.at("definitions"))line(zh,field(def,"meaning"));
+        if(e.contains("examples"))for(const auto& ex:e["examples"]){
+            if(field(ex,"source").empty())continue;
+            line(d.extra,field(ex,"source"));line(d.extra,field(ex,"translation"));break;
+        }
+        if(e.contains("word_forms"))for(const auto& f:e["word_forms"]){
+            if(!field(f,"value").empty())line(d.extra,field(f,"name")+L"  "+field(f,"value"));
+        }
+        if(e.contains("phrases"))for(const auto& p:e["phrases"]){
+            if(field(p,"phrase").empty())continue;
+            line(d.extra,field(p,"phrase")+L"  "+field(p,"meaning"));break;
+        }
+        return zh;
+    }
+    if(url==openDict){
+        const auto& e=j.at(0);
+        d.ipa=field(e,"phonetic");
+        d.source=L"Open Dictionary";
+        S english;
+        for(const auto& m:e.at("meanings")){
+            for(const auto& def:m.at("definitions")){
+                if(field(def,"definition").empty())continue;
+                line(english,field(m,"partOfSpeech")+L"  "+field(def,"definition"));
+                line(d.extra,field(def,"example"));break;
+            }
+        }
+        line(d.extra,L"Wiktionary · "+field(e.value("license",J::object()),"name"));
+        if(e.contains("sourceUrls")&&!e["sourceUrls"].empty())line(d.extra,wide(e["sourceUrls"].at(0).get<string>()));
+        return english;
     }
     return wide(j.at("choices").at(0).at("message").at("content").get<string>());
 }
@@ -127,19 +173,23 @@ S escapedText(const S& t){
     }
     return result;
 }
-S remote(S url,S t,S& error){
+S remote(S url,S t,S& error,Details& details){
+    details={};
 #ifdef TRANSLATION_FIXTURE
     error.clear();
-    if(url==google&&t==L"entropy")return decode(url,J::parse(R"([[["熵","entropy",null,null,1]],null,"en"])"));
+    if(url==uapi&&t==L"entropy")return decode(url,J::parse(R"({"found":true,"entry":{"definitions":[{"meaning":"n. 熵"}],"examples":[{"source":"Entropy increases.","translation":"熵增加。"}]}})"),details);
+    if(url==uapi&&t==L"energy")return {};
+    if(url==openDict&&t==L"energy")return decode(url,J::parse(R"([{"meanings":[{"partOfSpeech":"noun","definitions":[{"definition":"Capacity to do work."}]}]}])"),details);
     if(url==deepseek&&t.rfind(L"The system reaches thermal equilibrium",0)==0)return L"该系统达到热平衡";
     error=L"Unexpected route";
     return {};
 #endif
     error=L"网络请求失败，请检查网络或代理。";
-    if(url!=google&&url!=deepseek)return {};
-    bool wordApi=url==google;
-    if(wordApi&&GetTickCount64()<googleRetry.load()){
-        error=L"Google 暂时限流，请稍后再试。";
+    if(url!=uapi&&url!=openDict&&url!=deepseek)return {};
+    bool wordApi=url!=deepseek;
+    auto& retry=url==uapi?uapiRetry:openRetry;
+    if(wordApi&&GetTickCount64()<retry.load()){
+        error=L"词典暂时限流，请稍后再试。";
         return {};
     }
     S k=wordApi?S():secret(deepseek);
@@ -156,7 +206,7 @@ S remote(S url,S t,S& error){
     WinHttpSetTimeouts(s.get(),3000,4000,6000,10000);
     Net c(WinHttpConnect(s.get(),S(u.lpszHostName,u.dwHostNameLength).c_str(),u.nPort,0),WinHttpCloseHandle);
     S path(u.lpszUrlPath,u.dwUrlPathLength);
-    if(wordApi)path+=L"?client=gtx&sl=en&tl=zh-CN&dt=t&q="+escapedText(t);
+    if(wordApi)path+=(url==uapi?L"?word=":L"")+escapedText(t);
     Net r(WinHttpOpenRequest(c.get(),wordApi?L"GET":L"POST",path.c_str(),nullptr,nullptr,nullptr,WINHTTP_FLAG_SECURE|WINHTTP_FLAG_ESCAPE_DISABLE_QUERY),WinHttpCloseHandle);
     DWORD policy=WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
     if(!r||!WinHttpSetOption(r.get(),WINHTTP_OPTION_REDIRECT_POLICY,&policy,sizeof(policy)))return {};
@@ -174,10 +224,10 @@ S remote(S url,S t,S& error){
     WinHttpQueryHeaders(r.get(),WINHTTP_QUERY_STATUS_CODE|WINHTTP_QUERY_FLAG_NUMBER,nullptr,&status,&n,nullptr);
     if(status!=200){
         if(wordApi&&status==429){
-            googleRetry=GetTickCount64()+60000;
-            error=L"Google 限流 (429)，请一分钟后再试。";
+            retry=GetTickCount64()+60000;
+            error=L"词典限流 (429)，请一分钟后再试。";
         }
-        else if(wordApi)error=L"Google 翻译暂不可用 ("+to_wstring(status)+L")。";
+        else if(wordApi)error=status==404?L"词典未收录此词。":L"词典暂不可用 ("+to_wstring(status)+L")。";
         else if(status==429)error=L"配额已用完或请求过快 (429)。";
         else if(status==402)error=L"账户余额不足 (402)。";
         else if(status==401||status==403)error=L"请检查密钥与 API 权限 ("+to_wstring(status)+L")。";
@@ -190,7 +240,7 @@ S remote(S url,S t,S& error){
     }
     error=L"翻译服务未返回有效译文。";
     auto j=J::parse(response);
-    auto text=decode(url,j);
+    auto text=decode(url,j,details);
     if(!text.empty())error.clear();
     return text;
 }
@@ -247,19 +297,24 @@ void launch(){
                 if(testReader&&r->text!=L"entropy"&&r->text!=L"The system reaches thermal equilibrium")
                     throw runtime_error("Unexpected fixture text");
                 r->key=keyFor(r->text);
-                const S& url=r->key.empty()?deepseek:google;
+                const S& url=r->key.empty()?deepseek:uapi;
                 if(!net)r->zh=local(r->text,r->key.empty());
                 if(net&&current(j)){
-                    static map<S,S> cache;
-                    auto k=url+L"\n"+(r->key.empty()?r->text:r->key);
-                    if(cache.count(k))r->zh=cache[k];
+                    static map<S,pair<S,Details>> cache;
+                    S queryText=r->key.empty()?r->text:r->key;
+                    auto k=url+L"\n"+queryText;
+                    if(cache.count(k)){r->zh=cache[k].first;r->details=cache[k].second;}
                     else {
-                        try{r->zh=remote(url,r->text,r->error);}catch(...){r->error=L"无法解析服务响应。";}
-                        if(url==google&&r->zh.empty()&&fallbackEnabled&&current(j)&&!secret(deepseek).empty()){
-                            try{r->zh=remote(deepseek,r->text,r->error);}catch(...){r->error=L"无法解析 DeepSeek 响应。";}
-                        }
+                        auto fetch=[&](const S& service){
+                            if(!current(j))return;
+                            try{r->zh=remote(service,queryText,r->error,r->details);}
+                            catch(...){r->error=L"无法解析服务响应。";}
+                        };
+                        fetch(url);
+                        if(url==uapi&&r->zh.empty())fetch(openDict);
+                        if(url==uapi&&r->zh.empty()&&fallbackEnabled&&!secret(deepseek).empty())fetch(deepseek);
                         if(cache.size()>=100)cache.clear();
-                        if(!r->zh.empty())cache[k]=r->zh;
+                        if(!r->zh.empty())cache[k]={r->zh,r->details};
                     }
 #ifndef EMBEDDED
                     if(r->zh.empty()){
@@ -303,45 +358,49 @@ void mark(S key,S state){
     query(db,L"UPDATE words SET state=? WHERE word=?",{state,key});
     if(IsWindowVisible(book))refresh();
 }
-void display(Result& r){
+void display(Result& r,bool redraw=false){
     if(!current(r.task)||(r.task.mode==L"line"&&r.text.empty()))return;
-    original=r.text.rfind(L"[离线] ",0)==0?r.text.substr(5):r.text;
-    EnableWindow(GetDlgItem(pop,24),!original.empty());
+    if(!redraw){active=r;expanded=false;}
+    EnableWindow(GetDlgItem(pop,24),!r.details.extra.empty());
     word=r.error.empty()&&r.task.mode!=L"line"?r.key:L"";
     S label=r.text;
     if(!word.empty()){
         SYSTEMTIME time;GetLocalTime(&time);wchar_t date[32];
         swprintf(date,32,L"%04u-%02u-%02u",time.wYear,time.wMonth,time.wDay);
-        query(db,L"INSERT INTO words VALUES(?,?,1,'查过',?,strftime('%Y%m%d%H%M%f','now')) "
+        if(!redraw)query(db,L"INSERT INTO words VALUES(?,?,1,'查过',?,strftime('%Y%m%d%H%M%f','now')) "
               L"ON CONFLICT(word) DO UPDATE SET n=n+1,zh=excluded.zh,stamp=excluded.stamp,"
               L"state=CASE WHEN day<>excluded.day AND state='查过' THEN '待复习' ELSE state END,day=excluded.day",{word,r.zh,date});
         auto row=query(db,L"SELECT n,state FROM words WHERE word=?",{word},2)[0];
-        label+=L"    "+row[0]+L" 次    "+row[1];
+        label+=L"    "+row[0]+L" 次    "+row[1]+L"    "+r.details.source;
     }
     for(int id:{21,22,23})ShowWindow(GetDlgItem(pop,id),word.empty()?SW_HIDE:SW_SHOWNA);
     SetDlgItemText(pop,10,label.c_str());
-    SetDlgItemText(pop,11,(r.error.empty()?r.zh:r.error).c_str());
+    auto text=r.error.empty()?r.zh:r.error;
+    if(!word.empty()&&!r.details.ipa.empty())text=r.details.ipa+L"\r\n"+text;
+    if(expanded)line(text,r.details.extra);
+    SetDlgItemText(pop,11,text.c_str());
+    SetDlgItemText(pop,24,expanded?L"收起":r.details.source==L"Open Dictionary"?L"例句与来源":L"例句与词形");
     int height=192,width=418;
 #ifdef EMBEDDED
     auto body=GetDlgItem(pop,11);
-    auto text=r.error.empty()?r.zh:r.error;
     auto dc=GetDC(body);
     auto old=SelectObject(dc,font);
     RECT area{0,0,436,0};
     DrawText(dc,text.c_str(),-1,&area,DT_CALCRECT|DT_WORDBREAK|DT_NOPREFIX);
     SelectObject(dc,old);ReleaseDC(body,dc);
     bool single=!word.empty();
-    width=single?334:clamp<int>(area.right+36,160,476);
-    int bodyHeight=clamp<int>(area.bottom+6,26,126);
+    width=single?482:clamp<int>(area.right+36,160,476);
+    int limit=expanded?306:126;
+    int bodyHeight=clamp<int>(area.bottom+6,26,limit);
     ShowWindow(GetDlgItem(pop,10),single?SW_SHOWNA:SW_HIDE);
-    ShowWindow(GetDlgItem(pop,24),SW_HIDE);
+    ShowWindow(GetDlgItem(pop,24),single?SW_SHOWNA:SW_HIDE);
     if(single)MoveWindow(GetDlgItem(pop,10),12,7,width-24,24,TRUE);
     int top=single?34:8;
     MoveWindow(body,12,top,width-24,bodyHeight,TRUE);
-    ShowScrollBar(body,SB_VERT,area.bottom>126);
+    ShowScrollBar(body,SB_VERT,area.bottom+6>limit);
     height=top+bodyHeight+8;
     if(single){
-        for(int i=0;i<3;i++)MoveWindow(GetDlgItem(pop,21+i),12+i*106,height,96,30,TRUE);
+        for(int i=0;i<4;i++)MoveWindow(GetDlgItem(pop,21+i),12+i*116,height,109,30,TRUE);
         height+=40;
     }
 #endif
@@ -359,7 +418,7 @@ void display(Result& r){
 #else
     SetWindowPos(pop,HWND_TOPMOST,x,y,width,height,SWP_SHOWWINDOW|SWP_NOACTIVATE);
 #endif
-    SetTimer(host,2,12000,nullptr);
+    SetTimer(host,2,expanded?30000:12000,nullptr);
 }
 HWND canvasAt(POINT pt){
     auto c=WindowFromPoint(pt);wchar_t cls[80]{};
@@ -446,7 +505,7 @@ bool storeKey(){
     return true;
 }
 void config(int id){
-    S url=id==30?google:deepseek;
+    S url=id==30?uapi:deepseek;
     bool enable=IsDlgButtonChecked(prefs,34)==BST_CHECKED;
     if(id!=30&&!storeKey())return;
     keyStatus();
@@ -455,7 +514,15 @@ void config(int id){
         EnableWindow(GetDlgItem(prefs,37),FALSE);
         thread([url]{
             S err,text;
-            try{text=remote(url,url==google?L"entropy":L"The system reaches thermal equilibrium.",err);}catch(...){err=L"无法解析翻译响应。";}
+            try{
+                Details d;
+                if(url==uapi){
+                    text=remote(uapi,L"substantial",err,d);
+                    text=L"UApiPro\r\n"+(text.empty()?err:d.ipa+L"\r\n"+text+L"\r\n"+d.extra);
+                    auto english=remote(openDict,L"substantial",err,d);
+                    line(text,L"\r\nOpen Dictionary\r\n"+(english.empty()?err:english+L"\r\n"+d.extra));
+                }else text=remote(url,L"The system reaches thermal equilibrium.",err,d);
+            }catch(...){err=L"无法解析翻译响应。";}
             PostMessage(host,WM_APP+3,0,(LPARAM)new S(text.empty()?err:text));
         }).detach();return;
     }
@@ -554,10 +621,7 @@ LRESULT CALLBACK proc(HWND h,UINT m,WPARAM wp,LPARAM lp){
         if(id==6)PostQuitMessage(0);
         if(id==21||id==22){mark(word,id==21?L"不会":L"已掌握");hide();}
         if(id==23)SendMessage(host,WM_COMMAND,1,0);
-        if(id==24&&!original.empty()){
-            S url=L"https://translate.google.com/?sl=en&tl=zh-CN&text="+escapedText(original)+L"&op=translate";
-            ShellExecute(nullptr,L"open",url.c_str(),nullptr,nullptr,SW_NORMAL);hide();
-        }
+        if(id==24&&!word.empty()){expanded=!expanded;display(active,true);}
         if(id==35||id==37||id==30)config(id);
         if(id==36&&MessageBox(prefs,L"删除此服务已保存的密钥？",L"翻译设置",MB_YESNO)==IDYES){
             CredDelete(target(deepseek).c_str(),CRED_TYPE_GENERIC,0);SetDlgItemText(prefs,32,L"");keyStatus();
@@ -606,25 +670,25 @@ int init(HINSTANCE instance){
     control(pop,L"BUTTON",L"不会",21,14,146,66,32);
     control(pop,L"BUTTON",L"已掌握",22,88,146,82,32);
     control(pop,L"BUTTON",L"生词本",23,178,146,82,32);
-    control(pop,L"BUTTON",L"谷歌翻译",24,284,146,116,32);
+    control(pop,L"BUTTON",L"例句与词形",24,284,146,116,32);
     book=window(L"译读  |  生词本",806,490);
     grid=control(book,WC_LISTVIEW,L"",40,12,14,754,315,LVS_REPORT|LVS_SINGLESEL|LVS_SHOWSELALWAYS);
     ListView_SetExtendedListViewStyle(grid,LVS_EX_FULLROWSELECT|LVS_EX_DOUBLEBUFFER|LVS_EX_LABELTIP);
     int widths[]={141,302,62,92,115};int i=0;
-    for(auto title:{L"单词",L"中文释义",L"次数",L"状态",L"最近查询"}){
+    for(auto title:{L"单词",L"释义",L"次数",L"状态",L"最近查询"}){
         LVCOLUMN col{};col.mask=LVCF_TEXT|LVCF_WIDTH;col.pszText=(LPWSTR)title;col.cx=widths[i];ListView_InsertColumn(grid,i,&col);i++;
     }
     control(book,L"BUTTON",L"不会",41,12,348,88,36);control(book,L"BUTTON",L"已掌握",42,110,348,100,36);
     control(book,L"BUTTON",L"导出 CSV",43,655,348,110,36);
     control(book,L"BUTTON",L"翻译设置",2,524,348,116,36);
     prefs=window(L"译读  |  翻译设置",560,478);
-    control(prefs,L"STATIC",L"单词  ·  Google 翻译（非官方，免密钥）",0,16,22,360,30);
-    control(prefs,L"BUTTON",L"测试 Google",30,382,16,124,36);
+    control(prefs,L"STATIC",L"单词  ·  UApiPro / Open Dictionary",0,16,22,360,30);
+    control(prefs,L"BUTTON",L"测试词典",30,382,16,124,36);
     control(prefs,L"STATIC",L"短语和句子  ·  DeepSeek Flash API Key",0,16,80,490,26);
     control(prefs,L"EDIT",L"",32,16,116,355,34,WS_BORDER|ES_AUTOHSCROLL|ES_PASSWORD);
     control(prefs,L"BUTTON",L"测试 DeepSeek",37,382,115,124,36);
     control(prefs,L"STATIC",L"测试或保存时，密钥写入 Windows 凭据管理器。",0,16,165,510,32);
-    control(prefs,L"BUTTON",L"Google 查词失败时改用 DeepSeek（可能计费）",39,16,220,510,32,BS_AUTOCHECKBOX);
+    control(prefs,L"BUTTON",L"两家词典均未查到时改用 DeepSeek（可能计费）",39,16,220,510,32,BS_AUTOCHECKBOX);
 #ifdef EMBEDDED
     control(prefs,L"BUTTON",L"启动时自动联网翻译，允许将选中的英文发送给所选服务",34,16,270,510,32,BS_AUTOCHECKBOX);
     control(prefs,L"BUTTON",L"同时开启悬停译行，允许发送鼠标停留处的英文行",38,16,304,510,32,BS_AUTOCHECKBOX);
