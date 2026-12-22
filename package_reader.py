@@ -15,7 +15,8 @@ with ZipFile(root / "build/sumatra.zip") as base, ZipFile(
     for name in base.namelist():
         if not name.endswith("/"):
             out.write(root / "build" / name, "build/" + name)
-    for name in ("main.cpp","embedded.cpp","README.md","BUILD.md","test_native.py",
+    for name in ("main.cpp","embedded.cpp","README.md","dictionary.png","BUILD.md","test_native.py",
+                 "Reader/AUTHORS","Reader/COPYING","Reader/COPYING.BSD",
                  "toolchain.ps1","native_build.py","reader-entry.ps1","package_reader.py",
                  "Reader/使用说明.txt","build/sumatrapdf-3.6.1rel/src/ReaderTranslate.h",
                  "build/json.hpp","build/sqlite3.h","dist/ReadingTest.pdf","dist/JSON-LICENSE.txt"):
