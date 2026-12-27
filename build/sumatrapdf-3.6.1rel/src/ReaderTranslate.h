@@ -1,6 +1,10 @@
 #pragma once
 namespace ReaderTranslation {
-enum { TranslateNow=42800, TranslateAuto, TranslateHover, TranslateBook, TranslateSettings };
+enum { TranslateNow=42800, TranslateAuto, TranslateHover, TranslateBook, TranslateSettings, LearningStats, HighlightOptions };
+struct Hit { int start,end,shade; };
+const Hit* matches(const wchar_t* text,int length,int& count,int& opacity) noexcept;
+bool highlighting();
+void setDocument(const char* path,int page);
 void addMenu(HMENU parent);
 void startup();
 void updateMenu(HMENU menu);

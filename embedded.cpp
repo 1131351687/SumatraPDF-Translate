@@ -1,6 +1,5 @@
 #define EMBEDDED
 #include "main.cpp"
-#include "build/sumatrapdf-3.6.1rel/src/ReaderTranslate.h"
 
 namespace ReaderTranslation {
 static bool ensureReady(){
@@ -28,11 +27,14 @@ void addMenu(HMENU parent){
     AppendMenu(m,0,TranslateHover,L"悬停译行");
     AppendMenu(m,MF_SEPARATOR,0,nullptr);
     AppendMenu(m,0,TranslateBook,L"生词本");
+    AppendMenu(m,0,LearningStats,L"学习统计");
+    AppendMenu(m,0,HighlightOptions,L"生词高亮设置");
     AppendMenu(m,0,TranslateSettings,L"翻译设置");
     AppendMenu(parent,MF_POPUP,(UINT_PTR)m,L"译读(&T)");
 }
 void command(int id){
     if(!ensureReady())return;
+    if(id==LearningStats||id==HighlightOptions){SendMessage(host,WM_COMMAND,id,0);return;}
     if(id==TranslateAuto || id==TranslateHover){
         hide();
         if(id==TranslateAuto)paused=!paused;
@@ -68,6 +70,7 @@ void translate(HWND canvas,const wchar_t* source,RECT bounds,bool line,bool manu
     if(line&&job.source==text&&job.canvas==canvas&&job.id==epoch&&job.b.y==b.y)return;
     hide();
     job={canvas,a,b,line?L"line":L"auto",epoch.load(),move(text)};
+    job.document=currentDocument;job.page=currentPage;
     SetWindowLongPtr(pop,GWLP_HWNDPARENT,(LONG_PTR)GetAncestor(canvas,GA_ROOT));
     SetTimer(host,1,50,nullptr);
     SetTimer(host,3,200,nullptr);

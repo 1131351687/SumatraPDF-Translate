@@ -36,3 +36,4 @@ void OnSelectionStop(MainWindow* win, int x, int y, bool aborted);
 TempStr GetSelectedTextTemp(WindowTab* tab, const char* lineSep, bool& isTextOnlySelectionOut);
 void TranslateReaderSelection(MainWindow* win, bool manual);
 void TranslateReaderLine(MainWindow* win);
+void PaintLearningWords(MainWindow* win,HDC hdc,int page,Rect bounds);

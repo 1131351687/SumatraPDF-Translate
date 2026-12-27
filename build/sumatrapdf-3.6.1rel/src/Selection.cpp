@@ -253,11 +253,37 @@ static bool CanTranslateText(MainWindow* win) {
            win->AsFixed()->GetEngine()->AllowsCopyingText();
 }
 
+void PaintLearningWords(MainWindow* win,HDC hdc,int page,Rect bounds) {
+    auto dm=win->AsFixed();
+    if (!ReaderTranslation::highlighting() || !dm || !dm->textCache || gPluginMode ||
+        !CanAccessDisk() || !HasPermission(Perm::CopySelection | Perm::SavePreferences) ||
+        !dm->GetEngine()->AllowsCopyingText() || !dm->textCache->HasTextForPage(page)) return;
+    int length=0,count=0,alpha=0;
+    Rect* boxes=nullptr;
+    auto text=dm->textCache->GetTextForPage(page,&length,&boxes);
+    if (!boxes || !text) return;
+    auto hits=ReaderTranslation::matches(text,length,count,alpha);
+    Vec<Rect> colors[3];
+    for (int i=0;i<count;++i) {
+        auto& hit=hits[i];
+        Rect box;
+        for (int j=hit.start;j<hit.end;++j) {
+            if (boxes[j].IsEmpty()) continue;
+            box=box.IsEmpty()?boxes[j]:box.Union(boxes[j]);
+        }
+        if (box.IsEmpty()) continue;
+        auto screen=dm->CvtToScreen(page,RectF((float)box.x,(float)box.y,(float)box.dx,(float)box.dy));
+        if (!bounds.Intersect(screen).IsEmpty()) colors[hit.shade].Append(screen);
+    }
+    COLORREF palette[]={RGB(255,215,0),RGB(255,134,15),RGB(246,55,61)};
+    for (int i=0;i<3;++i) if (colors[i].size()) PaintTransparentRectangles(hdc,bounds,colors[i],palette[i],(u8)alpha,0);
+}
+
 void TranslateReaderSelection(MainWindow* win, bool manual) {
     if (!CanTranslateText(win) || !win->showSelection) return;
     auto tab = win->CurrentTab();
     auto dm = win->AsFixed();
-    if (!tab || !tab->selectionOnPage || !dm->textSelection->result.len) return;
+    if (!tab || !tab->selectionOnPage || !tab->selectionOnPage->size() || !dm->textSelection->result.len) return;
     Rect anchor;
     for (auto& sel : *tab->selectionOnPage) {
         Rect r = sel.GetRect(dm);
@@ -265,6 +291,7 @@ void TranslateReaderSelection(MainWindow* win, bool manual) {
     }
     if (!anchor.dx) return;
     auto text = dm->textSelection->ExtractText(" ");
+    ReaderTranslation::setDocument(tab->filePath,tab->selectionOnPage->at(0).pageNo);
     ReaderTranslation::translate(win->hwndCanvas, text, {anchor.x, anchor.y, anchor.Right(), anchor.Bottom()}, false, manual);
     str::Free(text);
 }

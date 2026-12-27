@@ -5,6 +5,8 @@
 !/BUILD.md
 !/main.cpp
 !/embedded.cpp
+!/learning.inl
+!/test_learning.py
 !/native_build.py
 !/package_reader.py
 !/reader-entry.ps1

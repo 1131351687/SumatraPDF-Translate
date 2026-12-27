@@ -6397,10 +6397,14 @@ LRESULT CALLBACK WndProcSumatraFrame(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             break;
 
         case WM_COMMAND:
-            if (win && LOWORD(wp)>=ReaderTranslation::TranslateNow && LOWORD(wp)<=ReaderTranslation::TranslateSettings &&
+            if (win && LOWORD(wp)>=ReaderTranslation::TranslateNow && LOWORD(wp)<=ReaderTranslation::HighlightOptions &&
                 CanAccessDisk() && !gPluginMode && HasPermission(Perm::InternetAccess | Perm::SavePreferences)) {
                 if (LOWORD(wp)==ReaderTranslation::TranslateNow) TranslateReaderSelection(win,true);
-                else ReaderTranslation::command(LOWORD(wp));
+                else {
+                    auto tab = win->CurrentTab();
+                    ReaderTranslation::setDocument(tab ? tab->filePath : nullptr,0);
+                    ReaderTranslation::command(LOWORD(wp));
+                }
                 return 0;
             }
             return FrameOnCommand(win, hwnd, msg, wp, lp);

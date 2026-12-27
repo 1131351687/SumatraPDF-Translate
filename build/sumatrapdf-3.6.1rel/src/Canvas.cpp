@@ -1347,6 +1347,7 @@ static bool DrawDocument(MainWindow* win, HDC hdc, RECT* rcArea) {
             continue;
         }
 
+        PaintLearningWords(win,hdc,pageNo,bounds);
         if (!renderOutOfDateCue) {
             continue;
         }

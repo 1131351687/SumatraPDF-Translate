@@ -14,6 +14,9 @@
 #include <memory>
 #include <sstream>
 #ifdef EMBEDDED
+#include <unordered_map>
+#include <deque>
+#include "build/sumatrapdf-3.6.1rel/src/ReaderTranslate.h"
 namespace ReaderTranslation {
 #endif
 using namespace std;
@@ -37,7 +40,7 @@ const S deepseek=L"https://api.deepseek.com/chat/completions";
 const S model=L"deepseek-flash";
 S target(S url){return L"SumatraTranslate/"+url;}
 atomic<unsigned> epoch{0};
-struct Job {HWND canvas;POINT a,b;S mode;unsigned id;S source;};
+struct Job {HWND canvas;POINT a,b;S mode;unsigned id;S source,document;int page=0;};
 Job job{};
 struct Details {S ipa,extra,source;};
 struct Result {Job task;S text,zh,key,error;int bottom=0;Details details;};
@@ -343,6 +346,9 @@ void hide(){
     SetWindowLongPtr(pop,GWLP_HWNDPARENT,0);
 #endif
 }
+#ifdef EMBEDDED
+#include "learning.inl"
+#endif
 void refresh(){
     ListView_DeleteAllItems(grid);
     auto rows=query(db,L"SELECT word,zh,n,state,day FROM words ORDER BY stamp DESC",{},5);
@@ -356,6 +362,9 @@ void refresh(){
 }
 void mark(S key,S state){
     query(db,L"UPDATE words SET state=? WHERE word=?",{state,key});
+#ifdef EMBEDDED
+    learningChanged(key);
+#endif
     if(IsWindowVisible(book))refresh();
 }
 void display(Result& r,bool redraw=false){
@@ -367,9 +376,23 @@ void display(Result& r,bool redraw=false){
     if(!word.empty()){
         SYSTEMTIME time;GetLocalTime(&time);wchar_t date[32];
         swprintf(date,32,L"%04u-%02u-%02u",time.wYear,time.wMonth,time.wDay);
-        if(!redraw)query(db,L"INSERT INTO words VALUES(?,?,1,'查过',?,strftime('%Y%m%d%H%M%f','now')) "
+        if(!redraw){
+#ifdef EMBEDDED
+          query(db,L"BEGIN IMMEDIATE");
+          try{
+#endif
+          query(db,L"INSERT INTO words VALUES(?,?,1,'查过',?,strftime('%Y%m%d%H%M%f','now')) "
               L"ON CONFLICT(word) DO UPDATE SET n=n+1,zh=excluded.zh,stamp=excluded.stamp,"
               L"state=CASE WHEN day<>excluded.day AND state='查过' THEN '待复习' ELSE state END,day=excluded.day",{word,r.zh,date});
+#ifdef EMBEDDED
+          query(db,L"INSERT INTO lookups(word,day,document,page,source) VALUES(?,?,?,?,?)",
+                {word,date,r.task.document,to_wstring(r.task.page),r.details.source.empty()?L"DeepSeek":r.details.source});
+          query(db,L"COMMIT");
+          }catch(...){query(db,L"ROLLBACK");throw;}
+          learningChanged(word);
+          if(IsWindowVisible(book))refresh();
+#endif
+        }
         auto row=query(db,L"SELECT n,state FROM words WHERE word=?",{word},2)[0];
         label+=L"    "+row[0]+L" 次    "+row[1]+L"    "+r.details.source;
     }
@@ -553,6 +576,7 @@ void menu(){
 LRESULT CALLBACK proc(HWND h,UINT m,WPARAM wp,LPARAM lp){
   try{
 #ifdef EMBEDDED
+    if(m==WM_COMMAND&&learningCommand(h,LOWORD(wp),HIWORD(wp)))return 0;
     if(m==WM_MOUSEACTIVATE&&h==pop)return MA_NOACTIVATE;
     if(m==WM_CTLCOLORSTATIC&&h==pop){
         auto dc=(HDC)wp;
@@ -665,6 +689,9 @@ int init(HINSTANCE instance){
             tip?WS_POPUP|WS_BORDER:WS_CAPTION|WS_SYSMENU,160,140,w,h,nullptr,nullptr,instance,nullptr);
     };
     host=window(L"译读",0,0);pop=window(L"划词翻译",418,192,true);
+#ifdef EMBEDDED
+    initLearning(window);
+#endif
     control(pop,L"STATIC",L"",10,14,10,390,26,SS_NOPREFIX|SS_ENDELLIPSIS);
     control(pop,L"EDIT",L"",11,14,42,390,93,ES_MULTILINE|ES_READONLY|WS_VSCROLL);
     control(pop,L"BUTTON",L"不会",21,14,146,66,32);

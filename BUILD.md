@@ -13,3 +13,4 @@ Windows x64，Python 3.10+、PowerShell 7、7-Zip CLI。以下路径相对于项
 5. 可选界面测试需要 pywinauto、pywin32、Pillow，中文界面、画布宽 770 像素。先运行 `python native_build.py --fixture`，再运行 `python -X utf8 test_native.py --fresh`。测试使用鼠标、独立副本和样例文件，使用模拟响应验证分流。
 6. 可选联网测试：正式版编译完成后运行 `python -X utf8 test_native.py --dictionary`，使用固定英文样例访问两家词典。服务内容可能变化。
 7. 打包前将 `dist/ReadingTest.pdf` 复制至 `Reader/`，确认 `Reader/` 已包含许可文件、使用说明、正式版程序和 DLL。运行 `python package_reader.py` 生成便携包与完整源码包。
+8. v0.3.0 的统计与高亮逻辑在 `learning.inl`。编译 fixture 后运行 `python -X utf8 test_learning.py`，独立测试旧库迁移、阈值、标记、屏幕像素、重启及跨文档筛选。
